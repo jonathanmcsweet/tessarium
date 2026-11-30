@@ -11,6 +11,6 @@
     "test": "tools/bootstrap.sh -- make test"
   },
   "dependencies": {
-    "@noble/hashes": "2.3.0"
+    "@noble/hashes": "2.4.0"
   }
 }
