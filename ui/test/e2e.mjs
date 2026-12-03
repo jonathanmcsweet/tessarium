@@ -204,6 +204,19 @@ let basemapReady = false;
 let serverGone = false;
 const refusedRequests = new WeakSet();
 const refusedOnPurpose = (request) => refusedRequests.has(request);
+const pendingHealth = new Set();
+const interruptedHealth = new WeakSet();
+
+page.on("request", (req) => {
+  if (new URL(req.url()).pathname === "/healthz") pendingHealth.add(req);
+});
+page.on("requestfinished", (req) => pendingHealth.delete(req));
+page.on("requestfailed", (req) => pendingHealth.delete(req));
+
+const reload = () => {
+  for (const req of pendingHealth) interruptedHealth.add(req);
+  return page.reload({ waitUntil: "domcontentloaded" });
+};
 
 page.on("console", (msg) => {
   if (msg.type() !== "error") return;
@@ -232,6 +245,10 @@ page.on("requestfailed", (req) => {
   ) {
     return;
   }
+  if (
+    interruptedHealth.has(req)
+    && req.failure()?.errorText === "net::ERR_ABORTED"
+  ) return;
   if (refusedOnPurpose(req)) return;
   if (!expected(req.url())) {
     problems.push(`requestfailed: ${req.url()} ${req.failure()?.errorText}`);
@@ -245,6 +262,27 @@ page.on("response", (res) => {
 });
 
 await page.goto(base, { waitUntil: "networkidle" });
+
+await page.route("**/healthz?reload-check", async (route) => {
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  await route.continue().catch(() => {});
+});
+const healthStarted = page.waitForRequest("**/healthz?reload-check");
+await page.evaluate(() => {
+  fetch("/healthz?reload-check").catch(() => {});
+});
+const healthRequest = await healthStarted;
+const healthAborted = page.waitForEvent("requestfailed", {
+  predicate: (req) => req === healthRequest,
+});
+await reload();
+await healthAborted;
+check(
+  "a health request interrupted by reload is identified",
+  interruptedHealth.has(healthRequest)
+    && healthRequest.failure()?.errorText === "net::ERR_ABORTED",
+);
+await page.unroute("**/healthz?reload-check");
 
 check(
   "gate renders",
@@ -1303,7 +1341,7 @@ check("the world download completes at generation one", await awaitDone(1));
    follows to its toast; this one arrived underneath it, exactly as a package's
    does -- on disk before the first run. So the state from here on is the one
    every install opens in: an overview, no region, and no banner. */
-await page.reload({ waitUntil: "domcontentloaded" });
+await reload();
 await page.locator("#phrase").fill(sampleMnemonic);
 await page.waitForSelector(".valid", { timeout: 30_000 });
 await page.locator("button[type=submit]").click();
@@ -1484,21 +1522,15 @@ await page.locator(".panel-resizer").dblclick();
    above, so `:focus-visible` still holds it lit. */
 await page.mouse.move(4, 4);
 await page.locator(".panel-resizer").evaluate((el) => el.blur());
-/* Polled until it stops moving rather than awaited through the Animation API:
-   the transition has not been created yet at the moment the pointer leaves,
-   so `getAnimations()` comes back empty and resolves at once. */
-const settle = async () => {
-  let last = null;
-  for (let i = 0; i < 40; i++) {
-    const now = await page.locator(".panel-resizer > .grab-pill")
-      .evaluate((el) => getComputedStyle(el).backgroundColor);
-    if (now === last) return now;
-    last = now;
-    await page.waitForTimeout(50);
-  }
-  return last;
-};
-const atRest = await settle();
+const handleColor = () =>
+  page.locator(".panel-resizer > .grab-pill")
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+const sheetColor = await page.locator(".sheet-grab .grab-pill")
+  .evaluate((el) => getComputedStyle(el).backgroundColor);
+const atRest = await until(async () => {
+  const color = await handleColor();
+  return color === sheetColor ? color : false;
+}, { tries: 40, delayMs: 50 }) || null;
 const handles = await page.evaluate(() => {
   const read = (selector) => {
     const el = document.querySelector(selector);
@@ -1525,7 +1557,7 @@ check(
     && handles.drawer.height === handles.sheet.height
     && handles.drawer.clip === handles.sheet.clip
     && handles.drawer.radius === handles.sheet.radius
-    && atRest === handles.sheet.paint
+    && atRest !== null && atRest === handles.sheet.paint
     && handles.drawer.turned === "90deg"
     && handles.sheet.turned === "none",
 );
@@ -1541,13 +1573,19 @@ check(
 /* Lighting under the pointer is the only thing that says the edge is a
    control at all: there is no label on it and no border around it. */
 await page.locator(".panel-resizer").hover();
-const lit = await settle();
+const lit = await until(async () => {
+  const color = await handleColor();
+  return color !== atRest ? color : false;
+}, { tries: 40, delayMs: 50 }) || null;
 check(
   `and it lights under the pointer, being a control with no other sign (${lit})`,
-  lit !== atRest,
+  atRest !== null && lit !== null && lit !== atRest,
 );
 await page.mouse.move(4, 4);
-await settle();
+await until(async () => (await handleColor()) === sheetColor, {
+  tries: 40,
+  delayMs: 50,
+});
 
 /* And in a palette that cuts, neither of them has a round end. */
 check(
@@ -5424,7 +5462,7 @@ await page.route(
 );
 /* Reloading drops the key, so this lands on the gate -- the screen a person is
    looking at when they cannot get in. */
-await page.reload({ waitUntil: "domcontentloaded" });
+await reload();
 await page.waitForSelector("#phrase", { timeout: 30_000 });
 check(
   "an unreachable server is reported in a banner, at the gate",
@@ -5463,7 +5501,7 @@ await page.unroute("**/argon2.wasm");
 
 await page.unroute("**/healthz");
 serverGone = false;
-await page.reload({ waitUntil: "domcontentloaded" });
+await reload();
 await page.waitForSelector("#phrase", { timeout: 30_000 });
 /* And it goes away by itself: a banner that outlives its cause teaches people
    to ignore banners. */
@@ -5516,7 +5554,7 @@ await page.route("**/api/basemap-status", (route) =>
       },
     }),
   }));
-await page.reload({ waitUntil: "domcontentloaded" });
+await reload();
 await page.locator("#phrase").fill(mnemonic);
 await page.waitForSelector(".valid", { timeout: 30_000 });
 await page.locator("button[type=submit]").click();
