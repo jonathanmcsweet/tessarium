@@ -21,6 +21,17 @@ than a git log.
 
 ---
 
+### 2026-12-02 - Browser checks after dependency updates
+
+**Phase:** 7
+**Version:** 0.2.6
+**Branch:** chore/update-ui-dependencies
+**What:** Match Chromium's bevel serialization and track intentionally refused
+requests through reloads.
+**Rationale:** The updated dependencies increased the entry script from 183.27
+to 198.77 kB gzipped. CI measured 224 KiB on the wire, so the gate budget is
+232 KiB, retaining a limit well below a static map import.
+
 ### 2026-09-12 — One handle, in two orientations
 
 **Phase:** 7

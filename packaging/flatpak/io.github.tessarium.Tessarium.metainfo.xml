@@ -71,6 +71,21 @@
        none. See roadmap.md, Phase 7. -->
 
   <releases>
+    <release version="0.2.7" date="2026-12-03">
+      <description>
+        <p>Stabilizes the dashboard browser checks.</p>
+      </description>
+    </release>
+    <release version="0.2.6" date="2026-12-02">
+      <description>
+        <p>Updates the dashboard browser checks.</p>
+      </description>
+    </release>
+    <release version="0.2.5" date="2026-11-30">
+      <description>
+        <p>Updates the dashboard dependencies.</p>
+      </description>
+    </release>
     <release version="0.2.4" date="2026-09-13">
       <description>
         <p>The phone layout gives the map more room.</p>
